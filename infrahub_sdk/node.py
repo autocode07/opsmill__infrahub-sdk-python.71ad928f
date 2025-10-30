@@ -472,6 +472,29 @@ class RelationshipManagerBase:
 class RelationshipManager(RelationshipManagerBase):
     """Manages relationships of a node in an asynchronous context."""
 
+    def extend(self, data: Iterable[str | RelatedNode | dict]) -> None:
+        """Add new peers to this relationship."""
+        for d in data:
+            self.add(d)
+
+    async def fetch(self) -> None:
+        if not self.initialized:
+            exclude = self.node._schema.relationship_names + self.node._schema.attribute_names
+            exclude.remove(self.schema.name)
+            node = await self.client.get(
+                kind=self.node._schema.kind,
+                id=self.node.id,
+                branch=self.branch,
+                include=[self.schema.name],
+                exclude=exclude,
+            )
+            rm = getattr(node, self.schema.name)
+            self.peers = rm.peers
+            self.initialized = True
+
+        for peer in self.peers:
+            await peer.fetch()  # type: ignore[misc]
+
     def __init__(
         self,
         name: str,
@@ -517,24 +540,6 @@ class RelationshipManager(RelationshipManagerBase):
     def __getitem__(self, item: int) -> RelatedNode:
         return self.peers[item]  # type: ignore[return-value]
 
-    async def fetch(self) -> None:
-        if not self.initialized:
-            exclude = self.node._schema.relationship_names + self.node._schema.attribute_names
-            exclude.remove(self.schema.name)
-            node = await self.client.get(
-                kind=self.node._schema.kind,
-                id=self.node.id,
-                branch=self.branch,
-                include=[self.schema.name],
-                exclude=exclude,
-            )
-            rm = getattr(node, self.schema.name)
-            self.peers = rm.peers
-            self.initialized = True
-
-        for peer in self.peers:
-            await peer.fetch()  # type: ignore[misc]
-
     def add(self, data: str | RelatedNode | dict) -> None:
         """Add a new peer to this relationship."""
         if not self.initialized:
@@ -544,11 +549,6 @@ class RelationshipManager(RelationshipManagerBase):
         if new_node.id and new_node.id not in self.peer_ids:
             self.peers.append(new_node)
             self._has_update = True
-
-    def extend(self, data: Iterable[str | RelatedNode | dict]) -> None:
-        """Add new peers to this relationship."""
-        for d in data:
-            self.add(d)
 
     def remove(self, data: str | RelatedNode | dict) -> None:
         if not self.initialized:
