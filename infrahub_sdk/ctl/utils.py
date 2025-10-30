@@ -74,34 +74,29 @@ def handle_exception(exc: Exception, console: Console, exit_code: int) -> NoRetu
     raise typer.Exit(code=exit_code)
 
 
-def catch_exception(
-    console: Console | None = None, exit_code: int = 1
-) -> Callable[[Callable[..., T]], Callable[..., T | Coroutine[Any, Any, T]]]:
+def catch_exception(console: (Console | None)=None, exit_code: int=1
+    ) ->Callable[[Callable[..., T]], Callable[..., T | Coroutine[Any, Any, T]]
+    ]:
     """Decorator to handle exception for commands."""
-    if not console:
-        console = Console()
-
     def decorator(func: Callable[..., T]) -> Callable[..., T | Coroutine[Any, Any, T]]:
         if asyncio.iscoroutinefunction(func):
-
             @wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> T:
+                _console = console or Console()
                 try:
                     return await func(*args, **kwargs)
-                except (Error, Exception) as exc:  # pylint: disable=broad-exception-caught
-                    return handle_exception(exc=exc, console=console, exit_code=exit_code)
-
+                except Exception as exc:
+                    handle_exception(exc, _console, exit_code)
             return async_wrapper
-
-        @wraps(func)
-        def wrapper(*args: Any, **kwargs: Any) -> T:
-            try:
-                return func(*args, **kwargs)
-            except (Error, Exception) as exc:  # pylint: disable=broad-exception-caught
-                return handle_exception(exc=exc, console=console, exit_code=exit_code)
-
-        return wrapper
-
+        else:
+            @wraps(func)
+            def sync_wrapper(*args: Any, **kwargs: Any) -> T:
+                _console = console or Console()
+                try:
+                    return func(*args, **kwargs)
+                except Exception as exc:
+                    handle_exception(exc, _console, exit_code)
+            return sync_wrapper
     return decorator
 
 

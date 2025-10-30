@@ -426,8 +426,9 @@ class RelationshipManagerBase:
         return [peer.hfid_str for peer in self.peers if peer.hfid_str]
 
     @property
-    def has_update(self) -> bool:
-        return self._has_update
+    def has_update(self) ->bool:
+        """TODO: Implement this function"""
+        pass
 
     def _generate_input_data(self, allocate_from_pool: bool = False) -> list[dict]:
         return [peer._generate_input_data(allocate_from_pool=allocate_from_pool) for peer in self.peers]
