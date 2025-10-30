@@ -754,7 +754,8 @@ class InfrahubNodeBase:
 
     @property
     def hfid_str(self) -> str | None:
-        return self.get_human_friendly_id_as_string(include_kind=True)
+        """TODO: Implement this function"""
+        return self.get_human_friendly_id_as_string()
 
     def _init_attributes(self, data: dict | None = None) -> None:
         for attr_name in self._attributes:
