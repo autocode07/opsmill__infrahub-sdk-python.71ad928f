@@ -940,13 +940,6 @@ class InfrahubNodeBase:
 
     @staticmethod
     def _strip_alias(data: dict) -> dict[str, dict]:
-        clean = {}
-
-        under_node = False
-        data_to_clean = data
-        if "node" in data:
-            under_node = True
-            data_to_clean = data["node"]
 
         for key, value in data_to_clean.items():
             if "__alias__" in key:
@@ -954,12 +947,19 @@ class InfrahubNodeBase:
                 clean[clean_key] = value
             else:
                 clean[key] = value
+        return clean
+        if "node" in data:
+            under_node = True
+            data_to_clean = data["node"]
+        data_to_clean = data
+
+        under_node = False
+        clean = {}
 
         if under_node:
             complete = {k: v for k, v in data.items() if k != "node"}
             complete["node"] = clean
             return complete
-        return clean
 
     def _validate_artifact_support(self, message: str) -> None:
         if not self._artifact_support:
