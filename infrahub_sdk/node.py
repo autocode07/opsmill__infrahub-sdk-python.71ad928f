@@ -662,33 +662,144 @@ class RelationshipManagerSync(RelationshipManagerBase):
 class InfrahubNodeBase:
     """Base class for InfrahubNode and InfrahubNodeSync"""
 
-    def __init__(self, schema: MainSchemaTypesAPI, branch: str, data: dict | None = None) -> None:
+    def _validate_artifact_definition_support(self, message: str) -> None:
+        if not self._artifact_definition_support:
+            raise FeatureNotSupportedError(message)
+
+    @staticmethod
+    def _strip_unmodified_dict(data: dict, original_data: dict, variables: dict, item: str) -> None:
+        data_item = data.get(item)
+        if item in original_data and isinstance(original_data[item], dict) and isinstance(data_item, dict):
+            for item_key in original_data[item].keys():
+                for property_name in PROPERTIES_OBJECT:
+                    if item_key == property_name and isinstance(original_data[item][property_name], dict):
+                        if original_data[item][property_name].get("id"):
+                            original_data[item][property_name] = original_data[item][property_name]["id"]
+                if item_key in data[item].keys():
+                    if item_key == "id" and len(data[item].keys()) > 1:
+                        # Related nodes typically require an ID. So the ID is only
+                        # removed if it's the last key in the current context
+                        continue
+
+                    variable_key = None
+                    if isinstance(data[item].get(item_key), str):
+                        variable_key = data[item][item_key][1:]
+
+                    if original_data[item].get(item_key) == data[item].get(item_key):
+                        data[item].pop(item_key)
+                    elif (
+                        variable_key
+                        and variable_key in variables
+                        and original_data[item].get(item_key) == variables.get(variable_key)
+                    ):
+                        data[item].pop(item_key)
+                        variables.pop(variable_key)
+
+        # TODO: I do not feel _great_ about this
+        if not data_item and data_item != []:
+            data.pop(item)
+
+    def is_resource_pool(self) -> bool:
+        return hasattr(self._schema, "inherit_from") and "CoreResourcePool" in self._schema.inherit_from  # type: ignore[union-attr]
+
+    def _relationship_mutation(self, action: str, relation_to_update: str, related_nodes: list[str]) -> str:
+        related_node_str = ["{ id: " + f'"{node}"' + " }" for node in related_nodes]
+        return f"""
+        mutation {{
+            Relationship{action}(
+                data: {{
+                    id: "{self.id}",
+                    name: "{relation_to_update}",
+                    nodes: [{", ".join(related_node_str)}]
+                }}
+            ) {{
+                ok
+            }}
+        }}
         """
-        Args:
-            schema: The schema of the node.
-            branch: The branch where the node resides.
-            data: Optional data to initialize the node.
-        """
-        self._schema = schema
-        self._data = data
-        self._branch = branch
-        self._existing: bool = True
 
-        self.id = data.get("id", None) if isinstance(data, dict) else None
-        self.display_label: str | None = data.get("display_label", None) if isinstance(data, dict) else None
-        self.typename: str | None = data.get("__typename", schema.kind) if isinstance(data, dict) else schema.kind
+    def _validate_artifact_support(self, message: str) -> None:
+        if not self._artifact_support:
+            raise FeatureNotSupportedError(message)
 
-        self._attributes = [item.name for item in self._schema.attributes]
-        self._relationships = [item.name for item in self._schema.relationships]
+    def get_human_friendly_id_as_string(self, include_kind: bool = False) -> str | None:
+        hfid = self.get_human_friendly_id()
+        if not hfid:
+            return None
+        if include_kind:
+            hfid = [self.get_kind()] + hfid
+        return "__".join(hfid)
 
-        self._artifact_support = hasattr(schema, "inherit_from") and "CoreArtifactTarget" in schema.inherit_from
-        self._artifact_definition_support = schema.kind == "CoreArtifactDefinition"
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, (InfrahubNode, InfrahubNodeSync)):
+            return NotImplemented
+        return self.id == other.id
 
-        if not self.id:
-            self._existing = False
+    def _init_relationships(self, data: dict | None = None) -> None:
+        pass
 
-        self._init_attributes(data)
-        self._init_relationships(data)
+    def generate_query_data_init(
+        self,
+        filters: dict[str, Any] | None = None,
+        offset: int | None = None,
+        limit: int | None = None,
+        include: list[str] | None = None,
+        exclude: list[str] | None = None,
+        partial_match: bool = False,
+    ) -> dict[str, Any | dict]:
+        data: dict[str, Any] = {
+            "count": None,
+            "edges": {"node": {"id": None, "hfid": None, "display_label": None, "__typename": None}},
+        }
+
+        data["@filters"] = filters or {}
+
+        if offset:
+            data["@filters"]["offset"] = offset
+
+        if limit:
+            data["@filters"]["limit"] = limit
+
+        if include and exclude:
+            in_both, _, _ = compare_lists(include, exclude)
+            if in_both:
+                raise ValueError(f"{in_both} are part of both include and exclude")
+
+        if partial_match:
+            data["@filters"]["partial_match"] = True
+
+        return data
+
+    def __repr__(self) -> str:
+        if self.display_label:
+            return self.display_label
+        if not self._existing:
+            return f"{self._schema.kind} ({self.id})[NEW]"
+
+        return f"{self._schema.kind} ({self.id}) "
+
+    @staticmethod
+    def _strip_alias(data: dict) -> dict[str, dict]:
+        clean = {}
+
+        under_node = False
+        data_to_clean = data
+        if "node" in data:
+            under_node = True
+            data_to_clean = data["node"]
+
+        for key, value in data_to_clean.items():
+            if "__alias__" in key:
+                clean_key = key.split("__")[-1]
+                clean[clean_key] = value
+            else:
+                clean[key] = value
+
+        if under_node:
+            complete = {k: v for k, v in data.items() if k != "node"}
+            complete["node"] = clean
+            return complete
+        return clean
 
     def get_path_value(self, path: str) -> Any:
         path_parts = path.split("__")
@@ -727,59 +838,6 @@ class InfrahubNodeBase:
 
         return return_value
 
-    def get_human_friendly_id(self) -> list[str] | None:
-        if not hasattr(self._schema, "human_friendly_id"):
-            return None
-
-        if not self._schema.human_friendly_id:
-            return None
-
-        # If an HFID component is missing we assume that it is invalid and not usable for this node
-        hfid_components = [self.get_path_value(path=item) for item in self._schema.human_friendly_id]
-        if None in hfid_components:
-            return None
-        return [str(hfid) for hfid in hfid_components]
-
-    def get_human_friendly_id_as_string(self, include_kind: bool = False) -> str | None:
-        hfid = self.get_human_friendly_id()
-        if not hfid:
-            return None
-        if include_kind:
-            hfid = [self.get_kind()] + hfid
-        return "__".join(hfid)
-
-    @property
-    def hfid(self) -> list[str] | None:
-        return self.get_human_friendly_id()
-
-    @property
-    def hfid_str(self) -> str | None:
-        return self.get_human_friendly_id_as_string(include_kind=True)
-
-    def _init_attributes(self, data: dict | None = None) -> None:
-        for attr_name in self._attributes:
-            attr_schema = [attr for attr in self._schema.attributes if attr.name == attr_name][0]
-            attr_data = data.get(attr_name, None) if isinstance(data, dict) else None
-            setattr(
-                self,
-                attr_name,
-                Attribute(name=attr_name, schema=attr_schema, data=attr_data),
-            )
-
-    def _init_relationships(self, data: dict | None = None) -> None:
-        pass
-
-    def __repr__(self) -> str:
-        if self.display_label:
-            return self.display_label
-        if not self._existing:
-            return f"{self._schema.kind} ({self.id})[NEW]"
-
-        return f"{self._schema.kind} ({self.id}) "
-
-    def get_kind(self) -> str:
-        return self._schema.kind
-
     def is_ip_prefix(self) -> bool:
         builtin_ipprefix_kind = "BuiltinIPPrefix"
         return self.get_kind() == builtin_ipprefix_kind or builtin_ipprefix_kind in self._schema.inherit_from  # type: ignore[union-attr]
@@ -788,11 +846,39 @@ class InfrahubNodeBase:
         builtin_ipaddress_kind = "BuiltinIPAddress"
         return self.get_kind() == builtin_ipaddress_kind or builtin_ipaddress_kind in self._schema.inherit_from  # type: ignore[union-attr]
 
-    def is_resource_pool(self) -> bool:
-        return hasattr(self._schema, "inherit_from") and "CoreResourcePool" in self._schema.inherit_from  # type: ignore[union-attr]
-
     def get_raw_graphql_data(self) -> dict | None:
         return self._data
+
+    def _strip_unmodified(self, data: dict, variables: dict) -> tuple[dict, dict]:
+        original_data = self._data or {}
+        for relationship in self._relationships:
+            relationship_property = getattr(self, relationship)
+            if not relationship_property or relationship not in data:
+                continue
+            if not relationship_property.initialized:
+                data.pop(relationship)
+            elif isinstance(relationship_property, RelationshipManagerBase) and not relationship_property.has_update:
+                data.pop(relationship)
+
+        for item in original_data.keys():
+            if item in data.keys():
+                if data[item] == original_data[item]:
+                    data.pop(item)
+                    continue
+                if isinstance(original_data[item], dict):
+                    self._strip_unmodified_dict(data=data, original_data=original_data, variables=variables, item=item)
+                    if item in self._relationships and original_data[item].get("node"):
+                        relationship_data_cardinality_one = copy(original_data)
+                        relationship_data_cardinality_one[item] = original_data[item]["node"]
+                        self._strip_unmodified_dict(
+                            data=data, original_data=relationship_data_cardinality_one, variables=variables, item=item
+                        )
+                        # Run again to remove the "id" key if it's the last one remaining
+                        self._strip_unmodified_dict(
+                            data=data, original_data=relationship_data_cardinality_one, variables=variables, item=item
+                        )
+
+        return data, variables
 
     def _generate_input_data(self, exclude_unmodified: bool = False, exclude_hfid: bool = False) -> dict[str, dict]:  # noqa: C901
         """Generate a dictionary that represent the input data required by a mutation.
@@ -874,132 +960,56 @@ class InfrahubNodeBase:
 
         return {"data": {"data": data}, "variables": variables, "mutation_variables": mutation_variables}
 
-    @staticmethod
-    def _strip_unmodified_dict(data: dict, original_data: dict, variables: dict, item: str) -> None:
-        data_item = data.get(item)
-        if item in original_data and isinstance(original_data[item], dict) and isinstance(data_item, dict):
-            for item_key in original_data[item].keys():
-                for property_name in PROPERTIES_OBJECT:
-                    if item_key == property_name and isinstance(original_data[item][property_name], dict):
-                        if original_data[item][property_name].get("id"):
-                            original_data[item][property_name] = original_data[item][property_name]["id"]
-                if item_key in data[item].keys():
-                    if item_key == "id" and len(data[item].keys()) > 1:
-                        # Related nodes typically require an ID. So the ID is only
-                        # removed if it's the last key in the current context
-                        continue
+    def __init__(self, schema: MainSchemaTypesAPI, branch: str, data: dict | None = None) -> None:
+        """
+        Args:
+            schema: The schema of the node.
+            branch: The branch where the node resides.
+            data: Optional data to initialize the node.
+        """
+        self._schema = schema
+        self._data = data
+        self._branch = branch
+        self._existing: bool = True
 
-                    variable_key = None
-                    if isinstance(data[item].get(item_key), str):
-                        variable_key = data[item][item_key][1:]
+        self.id = data.get("id", None) if isinstance(data, dict) else None
+        self.display_label: str | None = data.get("display_label", None) if isinstance(data, dict) else None
+        self.typename: str | None = data.get("__typename", schema.kind) if isinstance(data, dict) else schema.kind
 
-                    if original_data[item].get(item_key) == data[item].get(item_key):
-                        data[item].pop(item_key)
-                    elif (
-                        variable_key
-                        and variable_key in variables
-                        and original_data[item].get(item_key) == variables.get(variable_key)
-                    ):
-                        data[item].pop(item_key)
-                        variables.pop(variable_key)
+        self._attributes = [item.name for item in self._schema.attributes]
+        self._relationships = [item.name for item in self._schema.relationships]
 
-        # TODO: I do not feel _great_ about this
-        if not data_item and data_item != []:
-            data.pop(item)
+        self._artifact_support = hasattr(schema, "inherit_from") and "CoreArtifactTarget" in schema.inherit_from
+        self._artifact_definition_support = schema.kind == "CoreArtifactDefinition"
 
-    def _strip_unmodified(self, data: dict, variables: dict) -> tuple[dict, dict]:
-        original_data = self._data or {}
-        for relationship in self._relationships:
-            relationship_property = getattr(self, relationship)
-            if not relationship_property or relationship not in data:
-                continue
-            if not relationship_property.initialized:
-                data.pop(relationship)
-            elif isinstance(relationship_property, RelationshipManagerBase) and not relationship_property.has_update:
-                data.pop(relationship)
+        if not self.id:
+            self._existing = False
 
-        for item in original_data.keys():
-            if item in data.keys():
-                if data[item] == original_data[item]:
-                    data.pop(item)
-                    continue
-                if isinstance(original_data[item], dict):
-                    self._strip_unmodified_dict(data=data, original_data=original_data, variables=variables, item=item)
-                    if item in self._relationships and original_data[item].get("node"):
-                        relationship_data_cardinality_one = copy(original_data)
-                        relationship_data_cardinality_one[item] = original_data[item]["node"]
-                        self._strip_unmodified_dict(
-                            data=data, original_data=relationship_data_cardinality_one, variables=variables, item=item
-                        )
-                        # Run again to remove the "id" key if it's the last one remaining
-                        self._strip_unmodified_dict(
-                            data=data, original_data=relationship_data_cardinality_one, variables=variables, item=item
-                        )
+        self._init_attributes(data)
+        self._init_relationships(data)
 
-        return data, variables
+    def get_kind(self) -> str:
+        return self._schema.kind
 
-    @staticmethod
-    def _strip_alias(data: dict) -> dict[str, dict]:
-        clean = {}
+    @property
+    def hfid(self) -> list[str] | None:
+        return self.get_human_friendly_id()
 
-        under_node = False
-        data_to_clean = data
-        if "node" in data:
-            under_node = True
-            data_to_clean = data["node"]
+    def get_human_friendly_id(self) -> list[str] | None:
+        if not hasattr(self._schema, "human_friendly_id"):
+            return None
 
-        for key, value in data_to_clean.items():
-            if "__alias__" in key:
-                clean_key = key.split("__")[-1]
-                clean[clean_key] = value
-            else:
-                clean[key] = value
+        if not self._schema.human_friendly_id:
+            return None
 
-        if under_node:
-            complete = {k: v for k, v in data.items() if k != "node"}
-            complete["node"] = clean
-            return complete
-        return clean
+        # If an HFID component is missing we assume that it is invalid and not usable for this node
+        hfid_components = [self.get_path_value(path=item) for item in self._schema.human_friendly_id]
+        if None in hfid_components:
+            return None
+        return [str(hfid) for hfid in hfid_components]
 
-    def _validate_artifact_support(self, message: str) -> None:
-        if not self._artifact_support:
-            raise FeatureNotSupportedError(message)
-
-    def _validate_artifact_definition_support(self, message: str) -> None:
-        if not self._artifact_definition_support:
-            raise FeatureNotSupportedError(message)
-
-    def generate_query_data_init(
-        self,
-        filters: dict[str, Any] | None = None,
-        offset: int | None = None,
-        limit: int | None = None,
-        include: list[str] | None = None,
-        exclude: list[str] | None = None,
-        partial_match: bool = False,
-    ) -> dict[str, Any | dict]:
-        data: dict[str, Any] = {
-            "count": None,
-            "edges": {"node": {"id": None, "hfid": None, "display_label": None, "__typename": None}},
-        }
-
-        data["@filters"] = filters or {}
-
-        if offset:
-            data["@filters"]["offset"] = offset
-
-        if limit:
-            data["@filters"]["limit"] = limit
-
-        if include and exclude:
-            in_both, _, _ = compare_lists(include, exclude)
-            if in_both:
-                raise ValueError(f"{in_both} are part of both include and exclude")
-
-        if partial_match:
-            data["@filters"]["partial_match"] = True
-
-        return data
+    def __hash__(self) -> int:
+        return hash(self.id)
 
     def extract(self, params: dict[str, str]) -> dict[str, Any]:
         """Extract some datapoints defined in a flat notation."""
@@ -1009,29 +1019,19 @@ class InfrahubNodeBase:
 
         return result
 
-    def __hash__(self) -> int:
-        return hash(self.id)
+    @property
+    def hfid_str(self) -> str | None:
+        return self.get_human_friendly_id_as_string(include_kind=True)
 
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, (InfrahubNode, InfrahubNodeSync)):
-            return NotImplemented
-        return self.id == other.id
-
-    def _relationship_mutation(self, action: str, relation_to_update: str, related_nodes: list[str]) -> str:
-        related_node_str = ["{ id: " + f'"{node}"' + " }" for node in related_nodes]
-        return f"""
-        mutation {{
-            Relationship{action}(
-                data: {{
-                    id: "{self.id}",
-                    name: "{relation_to_update}",
-                    nodes: [{", ".join(related_node_str)}]
-                }}
-            ) {{
-                ok
-            }}
-        }}
-        """
+    def _init_attributes(self, data: dict | None = None) -> None:
+        for attr_name in self._attributes:
+            attr_schema = [attr for attr in self._schema.attributes if attr.name == attr_name][0]
+            attr_data = data.get(attr_name, None) if isinstance(data, dict) else None
+            setattr(
+                self,
+                attr_name,
+                Attribute(name=attr_name, schema=attr_schema, data=attr_data),
+            )
 
 
 class InfrahubNode(InfrahubNodeBase):
