@@ -758,7 +758,6 @@ class InfrahubNodeBase:
 
     def _init_attributes(self, data: dict | None = None) -> None:
         for attr_name in self._attributes:
-            attr_schema = [attr for attr in self._schema.attributes if attr.name == attr_name][0]
             attr_data = data.get(attr_name, None) if isinstance(data, dict) else None
             setattr(
                 self,
