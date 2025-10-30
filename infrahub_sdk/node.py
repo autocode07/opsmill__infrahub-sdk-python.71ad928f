@@ -567,48 +567,6 @@ class RelationshipManager(RelationshipManagerBase):
 class RelationshipManagerSync(RelationshipManagerBase):
     """Manages relationships of a node in a synchronous context."""
 
-    def __init__(
-        self,
-        name: str,
-        client: InfrahubClientSync,
-        node: InfrahubNodeSync,
-        branch: str,
-        schema: RelationshipSchemaAPI,
-        data: Any | dict,
-    ):
-        """
-        Args:
-            name (str): The name of the relationship.
-            client (InfrahubClientSync): The client used to interact with the backend synchronously.
-            node (InfrahubNodeSync): The node to which the relationship belongs.
-            branch (str): The branch where the relationship resides.
-            schema (RelationshipSchema): The schema of the relationship.
-            data (Union[Any, dict]): Initial data for the relationships.
-        """
-        self.client = client
-        self.node = node
-
-        super().__init__(name=name, schema=schema, branch=branch)
-
-        self.initialized = data is not None
-        self._has_update = False
-
-        if data is None:
-            return
-
-        if isinstance(data, list):
-            for item in data:
-                self.peers.append(
-                    RelatedNodeSync(name=name, client=self.client, branch=self.branch, schema=schema, data=item)
-                )
-        elif isinstance(data, dict) and "edges" in data:
-            for item in data["edges"]:
-                self.peers.append(
-                    RelatedNodeSync(name=name, client=self.client, branch=self.branch, schema=schema, data=item)
-                )
-        else:
-            raise ValueError(f"Unexpected format for {name} found a {type(data)}, {data}")
-
     def __getitem__(self, item: int) -> RelatedNodeSync:
         return self.peers[item]  # type: ignore[return-value]
 
