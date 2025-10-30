@@ -1103,14 +1103,6 @@ class InfrahubNode(InfrahubNodeBase):
                     ),
                 )
 
-    async def generate(self, nodes: list[str] | None = None) -> None:
-        self._validate_artifact_definition_support(ARTIFACT_DEFINITION_GENERATE_FEATURE_NOT_SUPPORTED_MESSAGE)
-
-        nodes = nodes or []
-        payload = {"nodes": nodes}
-        resp = await self._client._post(f"{self._client.address}/api/artifact/generate/{self.id}", payload=payload)
-        resp.raise_for_status()
-
     async def artifact_generate(self, name: str) -> None:
         self._validate_artifact_support(ARTIFACT_GENERATE_FEATURE_NOT_SUPPORTED_MESSAGE)
 
@@ -1306,13 +1298,6 @@ class InfrahubNode(InfrahubNodeBase):
                 data[rel_name]["@alias"] = f"__alias__{self._schema.kind}__{rel_name}"
 
         return data
-
-    async def add_relationships(self, relation_to_update: str, related_nodes: list[str]) -> None:
-        query = self._relationship_mutation(
-            action="Add", relation_to_update=relation_to_update, related_nodes=related_nodes
-        )
-        tracker = f"mutation-{str(self._schema.kind).lower()}-relationshipadd-{relation_to_update}"
-        await self._client.execute_graphql(query=query, branch_name=self._branch, tracker=tracker)
 
     async def remove_relationships(self, relation_to_update: str, related_nodes: list[str]) -> None:
         query = self._relationship_mutation(
