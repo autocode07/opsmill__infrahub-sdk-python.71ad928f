@@ -124,7 +124,6 @@ class Attribute:
         return {"data": data, "variables": variables}
 
     def _generate_query_data(self, property: bool = False) -> dict | None:
-        data: dict[str, Any] = {"value": None}
 
         if property:
             data.update({"is_default": None, "is_from_profile": None})
@@ -135,6 +134,7 @@ class Attribute:
                 data[prop_name] = {"id": None, "display_label": None, "__typename": None}
 
         return data
+        data: dict[str, Any] = {"value": None}
 
     def _generate_mutation_query(self) -> dict[str, Any]:
         if isinstance(self.value, InfrahubNodeBase) and self.value.is_resource_pool():
