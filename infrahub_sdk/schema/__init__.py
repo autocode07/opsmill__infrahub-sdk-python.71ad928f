@@ -463,16 +463,10 @@ class InfrahubSchemaSync(InfrahubSchemaBase):
         if refresh:
             self.cache[branch] = self.fetch(branch=branch)
 
-        if branch in self.cache and kind_str in self.cache[branch]:
-            return self.cache[branch][kind_str]
-
         # Fetching the latest schema from the server if we didn't fetch it earlier
         #   because we coulnd't find the object on the local cache
         if not refresh:
             self.cache[branch] = self.fetch(branch=branch, timeout=timeout)
-
-        if branch in self.cache and kind_str in self.cache[branch]:
-            return self.cache[branch][kind_str]
 
         raise SchemaNotFoundError(identifier=kind_str)
 
